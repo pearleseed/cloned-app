@@ -1,0 +1,285 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+// ------------------------------------------------------
+// User & Project (Multi-Tenancy)
+// ------------------------------------------------------
+
+model User {
+  id           String        @id @default(cuid())
+  email        String        @unique
+  passwordHash String
+  firstName    String
+  lastName     String
+  isActive     Boolean       @default(true)
+  globalRole   GlobalRole    @default(MEMBER)
+  
+  projects     ProjectMember[]
+  auditLogs    AuditLog[]
+  quizAttempts QuizAttempt[]
+  progress     LessonProgress[]
+  loginHistory LoginHistory[]
+  
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  deletedAt    DateTime?
+}
+
+enum GlobalRole {
+  SUPER_ADMIN
+  MEMBER
+}
+
+model Project {
+  id          String        @id @default(cuid())
+  name        String
+  description String?
+  isActive    Boolean       @default(true)
+  
+  members     ProjectMember[]
+  trainings   Training[]
+  quizzes     Quiz[]
+  guides      Guide[]
+  
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  deletedAt   DateTime?
+}
+
+// ------------------------------------------------------
+// Enterprise RBAC
+// ------------------------------------------------------
+
+model Role {
+  id          String        @id @default(cuid())
+  name        String        @unique // PROJECT_ADMIN, TRAINER, MEMBER, VIEWER
+  description String?
+  permissions RolePermission[]
+  members     ProjectMember[]
+}
+
+model Permission {
+  id          String           @id @default(cuid())
+  resource    String           // e.g., 'training', 'quiz', 'project'
+  action      String           // e.g., 'create', 'read', 'update', 'delete'
+  roles       RolePermission[]
+
+  @@unique([resource, action])
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+
+  role         Role       @relation(fields: [roleId], references: [id])
+  permission   Permission @relation(fields: [permissionId], references: [id])
+
+  @@id([roleId, permissionId])
+}
+
+model ProjectMember {
+  id        String   @id @default(cuid())
+  userId    String
+  projectId String
+  roleId    String
+
+  user      User     @relation(fields: [userId], references: [id])
+  project   Project  @relation(fields: [projectId], references: [id])
+  role      Role     @relation(fields: [roleId], references: [id])
+
+  @@unique([userId, projectId])
+}
+
+// ------------------------------------------------------
+// Training Module
+// ------------------------------------------------------
+
+model Training {
+  id              String    @id @default(cuid())
+  projectId       String
+  title           String
+  description     String?
+  isPublished     Boolean   @default(false)
+  relatedQuizIds  String?   // pipe-separated quiz unique_keys, e.g. "quiz-1|quiz-2"
+  
+  project     Project   @relation(fields: [projectId], references: [id])
+  lessons     Lesson[]
+  
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+  deletedAt   DateTime?
+}
+
+model Lesson {
+  id          String    @id @default(cuid())
+  trainingId  String
+  title       String
+  content     String    // Markdown/HTML
+  videoUrl    String?
+  order       Int
+  
+  training    Training  @relation(fields: [trainingId], references: [id])
+  attachments Attachment[]
+  progress    LessonProgress[]
+}
+
+model Attachment {
+  id       String @id @default(cuid())
+  lessonId String
+  fileUrl  String
+  fileName String
+  
+  lesson   Lesson @relation(fields: [lessonId], references: [id])
+}
+
+model LessonProgress {
+  id          String   @id @default(cuid())
+  userId      String
+  lessonId    String
+  isCompleted Boolean  @default(false)
+  completedAt DateTime?
+
+  user        User     @relation(fields: [userId], references: [id])
+  lesson      Lesson   @relation(fields: [lessonId], references: [id])
+  
+  @@unique([userId, lessonId])
+}
+
+// ------------------------------------------------------
+// Quiz Module
+// ------------------------------------------------------
+
+model Quiz {
+  id           String    @id @default(cuid())
+  projectId    String
+  title        String
+  description  String?
+  timeLimitMin Int?
+  attemptLimit Int?
+  isPublished  Boolean   @default(false)
+
+  project      Project   @relation(fields: [projectId], references: [id])
+  questions    Question[]
+  attempts     QuizAttempt[]
+  
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+}
+
+model Question {
+  id       String    @id @default(cuid())
+  quizId   String
+  type     QuestionType
+  text     String
+  points   Int       @default(1)
+
+  quiz     Quiz      @relation(fields: [quizId], references: [id])
+  options  QuestionOption[]
+  answers  Answer[]
+}
+
+enum QuestionType {
+  SINGLE_CHOICE
+  MULTIPLE_CHOICE
+  TRUE_FALSE
+  TEXT_ANSWER
+}
+
+model QuestionOption {
+  id         String   @id @default(cuid())
+  questionId String
+  text       String
+  isCorrect  Boolean  @default(false)
+
+  question   Question @relation(fields: [questionId], references: [id])
+}
+
+model QuizAttempt {
+  id        String   @id @default(cuid())
+  quizId    String
+  userId    String
+  score     Int?
+  startedAt DateTime @default(now())
+  endedAt   DateTime?
+  
+  quiz      Quiz     @relation(fields: [quizId], references: [id])
+  user      User     @relation(fields: [userId], references: [id])
+  answers   Answer[]
+}
+
+model Answer {
+  id               String         @id @default(cuid())
+  attemptId        String
+  questionId       String
+  selectedOptionId String?
+  textAnswer       String?
+  isCorrect        Boolean?
+
+  attempt          QuizAttempt    @relation(fields: [attemptId], references: [id])
+  question         Question       @relation(fields: [questionId], references: [id])
+}
+
+// ------------------------------------------------------
+// Guide Module
+// ------------------------------------------------------
+
+model Guide {
+  id          String    @id @default(cuid())
+  projectId   String
+  title       String
+  description String?
+  content     String
+  version     Int       @default(1)
+  isPublished Boolean   @default(false)
+  
+  project     Project   @relation(fields: [projectId], references: [id])
+  history     GuideVersion[]
+  
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+}
+
+model GuideVersion {
+  id        String   @id @default(cuid())
+  guideId   String
+  version   Int
+  content   String
+  updatedBy String
+  createdAt DateTime @default(now())
+
+  guide     Guide    @relation(fields: [guideId], references: [id])
+}
+
+// ------------------------------------------------------
+// Audit & Analytics
+// ------------------------------------------------------
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String
+  resource  String
+  oldData   Json?
+  newData   Json?
+  ipAddress String?
+  userAgent String?
+  createdAt DateTime @default(now())
+  
+  user      User?    @relation(fields: [userId], references: [id])
+}
+
+model LoginHistory {
+  id        String   @id @default(cuid())
+  userId    String
+  ipAddress String
+  userAgent String
+  loginAt   DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id])
+}
